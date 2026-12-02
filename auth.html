@@ -275,4 +275,111 @@
     }
 
     async function authenticatePasskey(techNo, deviceType) {
-      if
+      if (!window.PublicKeyCredential || !navigator.credentials) {
+        throw new Error('このブラウザは生体認証（WebAuthn）に対応していません。');
+      }
+
+      const rpId = window.location.hostname;
+      const savedId = getSavedCredentialId(techNo, deviceType);
+
+      const publicKey = {
+        challenge: randomBytes(32),
+        rpId: rpId,
+        userVerification: 'required',
+        timeout: 60000
+      };
+
+      if (savedId) {
+        publicKey.allowCredentials = [{
+          type: 'public-key',
+          id: base64UrlToBytes(savedId)
+        }];
+      }
+
+      const assertion = await navigator.credentials.get({ publicKey: publicKey });
+      if (!assertion || !assertion.rawId) {
+        throw new Error('生体認証がキャンセルまたは失敗しました。');
+      }
+      saveCredentialId(techNo, deviceType, base64UrlEncodeBytes(assertion.rawId));
+    }
+
+    function validateTechNo() {
+      const val = String(techNoInput.value || '').trim();
+      if (!/^\d{4}$/.test(val)) {
+        setStatus('技術者番号は半角数字4桁で入力してください。', 'error');
+        techNoInput.focus();
+        return '';
+      }
+      return val;
+    }
+
+    async function redirectToPortal(techNo, deviceType) {
+      const token = await createSignedToken(techNo, deviceType);
+      const sep = PORTAL_EXEC_URL.indexOf('?') === -1 ? '?' : '&';
+      const targetUrl = PORTAL_EXEC_URL + sep +
+        'auth_token=' + encodeURIComponent(token) +
+        '&device=' + encodeURIComponent(deviceType);
+
+      setStatus('認証成功。社内ポータルへ移動しています...', 'ok');
+      window.location.href = targetUrl;
+    }
+
+    btnRegister.addEventListener('click', async () => {
+      const techNo = validateTechNo();
+      if (!techNo) return;
+
+      const deviceType = detectDeviceType();
+      btnRegister.disabled = true;
+      btnAuth.disabled = true;
+      try {
+        setStatus('パスキーの新規登録を実行中...', '');
+        await registerPasskey(techNo, deviceType);
+        await redirectToPortal(techNo, deviceType);
+      } catch (err) {
+        setStatus('登録エラー: ' + (err && err.message ? err.message : String(err)), 'error');
+      } finally {
+        btnRegister.disabled = false;
+        btnAuth.disabled = false;
+      }
+    });
+
+    btnAuth.addEventListener('click', async () => {
+      const techNo = validateTechNo();
+      if (!techNo) return;
+
+      const deviceType = detectDeviceType();
+      btnAuth.disabled = true;
+      btnRegister.disabled = true;
+      try {
+        setStatus('生体認証を実行中...', '');
+        await authenticatePasskey(techNo, deviceType);
+        await redirectToPortal(techNo, deviceType);
+      } catch (err) {
+        setStatus('認証エラー: ' + (err && err.message ? err.message : String(err)), 'error');
+      } finally {
+        btnAuth.disabled = false;
+        btnRegister.disabled = false;
+      }
+    });
+
+    (function init() {
+      const deviceType = detectDeviceType();
+      deviceInfoEl.textContent = '検出端末種別: ' + deviceType + ' / ホスト: ' + window.location.hostname;
+      try {
+        const lastTech = localStorage.getItem('last_tech_no_' + deviceType);
+        if (lastTech && /^\d{4}$/.test(lastTech)) {
+          techNoInput.value = lastTech;
+        }
+      } catch (e) {}
+      techNoInput.addEventListener('change', () => {
+        const v = String(techNoInput.value || '').trim();
+        if (/^\d{4}$/.test(v)) {
+          try {
+            localStorage.setItem('last_tech_no_' + deviceType, v);
+          } catch (e) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
