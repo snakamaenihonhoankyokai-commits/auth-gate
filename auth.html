@@ -532,12 +532,28 @@
     (function init() {
       const deviceType = detectDeviceType();
       deviceInfoEl.textContent = '検出端末種別: ' + deviceType + ' / ホスト: ' + window.location.hostname;
+      let lastTech = '';
       try {
-        const lastTech = localStorage.getItem('last_tech_no_' + deviceType);
+        lastTech = localStorage.getItem('last_tech_no_' + deviceType) || '';
         if (lastTech && /^\d{4}$/.test(lastTech)) {
           techNoInput.value = lastTech;
         }
       } catch (e) {}
+
+      techNoInput.addEventListener('change', () => {
+        const v = String(techNoInput.value || '').trim();
+        if (/^\d{4}$/.test(v)) {
+          try {
+            localStorage.setItem('last_tech_no_' + deviceType, v);
+          } catch (e) {}
+        }
+      });
+
+      if (lastTech && /^\d{4}$/.test(lastTech) && getSavedCredentialId(lastTech, deviceType)) {
+        setStatus('登録済み端末を検出しました。生体認証を実行中...', '');
+        btnAuth.click();
+      }
+    })();
       techNoInput.addEventListener('change', () => {
         const v = String(techNoInput.value || '').trim();
         if (/^\d{4}$/.test(v)) {
