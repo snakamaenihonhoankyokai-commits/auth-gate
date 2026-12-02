@@ -1,1 +1,278 @@
-[https://script.google.com/macros/s/AKfycbz6Z1M1GkMLy2HYkIAsskqyJbxfl2R4fdnl2YOcwCNmwUZH1g6-MWvK3pq903e1soo/exec](https://script.google.com/macros/s/AKfycbz6Z1M1GkMLy2HYkIAsskqyJbxfl2R4fdnl2YOcwCNmwUZH1g6-MWvK3pq903e1soo/exec)
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>生体認証ゲート - 社内ポータル</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 28px 24px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      border: 1px solid #e2e8f0;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .desc {
+      margin: 0 0 20px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: #475569;
+    }
+    .field {
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #334155;
+    }
+    input[type="text"],
+    input[inputmode="numeric"] {
+      width: 100%;
+      padding: 12px 14px;
+      font-size: 16px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      outline: none;
+    }
+    input:focus {
+      border-color: #2563eb;
+    }
+    .btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 18px;
+    }
+    button {
+      width: 100%;
+      padding: 13px 16px;
+      font-size: 15px;
+      font-weight: 700;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #1e293b;
+    }
+    .status {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.5;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      color: #334155;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .status.error {
+      background: #fef2f2;
+      border-color: #fecaca;
+      color: #b91c1c;
+    }
+    .status.ok {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #15803d;
+    }
+    .meta {
+      margin-top: 14px;
+      font-size: 12px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🔐 生体認証ゲート</h1>
+    <p class="desc">
+      iPhone / Android / Windows PC の生体認証（Passkey / 指紋・顔・PIN）を実行し、社内ポータルへ移動します。
+    </p>
+
+    <div class="field">
+      <label for="techNo">技術者番号（半角数字4桁）</label>
+      <input id="techNo" type="text" inputmode="numeric" maxlength="4" placeholder="例: 1234" autocomplete="username" />
+    </div>
+
+    <div class="btn-group">
+      <button id="btnAuth" class="btn-primary" type="button">生体認証でポータルへ進む</button>
+      <button id="btnRegister" class="btn-secondary" type="button">この端末のパスキーを新規登録する</button>
+    </div>
+
+    <div id="status" class="status">技術者番号を入力して、認証または新規登録を押してください。</div>
+    <div id="deviceInfo" class="meta"></div>
+  </div>
+
+  <script>
+    const PORTAL_EXEC_URL = 'https://script.google.com/macros/s/AKfycbz6Z1M1GkMLy2HYkIAsskqyJbxfl2R4fdnl2YOcwCNmwUZH1g6-MWvK3pq903e1soo/exec';
+    const AUTH_GATE_SECRET = 'shinya-portal-key-2026-abc123';
+    const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12時間有効
+
+    const techNoInput = document.getElementById('techNo');
+    const btnAuth = document.getElementById('btnAuth');
+    const btnRegister = document.getElementById('btnRegister');
+    const statusEl = document.getElementById('status');
+    const deviceInfoEl = document.getElementById('deviceInfo');
+
+    function detectDeviceType() {
+      const ua = navigator.userAgent || '';
+      if (/iPhone|iPad|iPod|Android/i.test(ua)) {
+        return 'mobile';
+      }
+      return 'pc';
+    }
+
+    function setStatus(message, type) {
+      statusEl.textContent = message;
+      statusEl.className = 'status' + (type ? ' ' + type : '');
+    }
+
+    function base64UrlEncodeBytes(bytes) {
+      let binary = '';
+      const arr = new Uint8Array(bytes);
+      for (let i = 0; i < arr.length; i++) {
+        binary += String.fromCharCode(arr[i]);
+      }
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function base64UrlEncodeUtf8(str) {
+      const bytes = new TextEncoder().encode(str);
+      return base64UrlEncodeBytes(bytes);
+    }
+
+    function randomBytes(len) {
+      const buf = new Uint8Array(len);
+      crypto.getRandomValues(buf);
+      return buf;
+    }
+
+    function getStorageKey(techNo, deviceType) {
+      return 'webauthn_cred_' + deviceType + '_' + techNo;
+    }
+
+    function getSavedCredentialId(techNo, deviceType) {
+      try {
+        return localStorage.getItem(getStorageKey(techNo, deviceType)) || '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function saveCredentialId(techNo, deviceType, credIdB64Url) {
+      try {
+        localStorage.setItem(getStorageKey(techNo, deviceType), credIdB64Url);
+      } catch (e) {}
+    }
+
+    function base64UrlToBytes(b64url) {
+      const padded = b64url.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64url.length + 3) % 4);
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    async function createSignedToken(techNo, deviceType) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const payloadObj = {
+        techNo: techNo,
+        device: deviceType,
+        iat: nowSec,
+        exp: nowSec + SESSION_TTL_SECONDS
+      };
+      const encodedPayload = base64UrlEncodeUtf8(JSON.stringify(payloadObj));
+
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        'raw',
+        enc.encode(AUTH_GATE_SECRET),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+      );
+      const sigBuffer = await crypto.subtle.sign('HMAC', key, enc.encode(encodedPayload));
+      const encodedSig = base64UrlEncodeBytes(sigBuffer);
+      return encodedPayload + '.' + encodedSig;
+    }
+
+    async function registerPasskey(techNo, deviceType) {
+      if (!window.PublicKeyCredential || !navigator.credentials) {
+        throw new Error('このブラウザは生体認証（WebAuthn）に対応していません。');
+      }
+
+      const rpId = window.location.hostname;
+      const userIdBytes = new TextEncoder().encode('tech_' + techNo + '_' + deviceType);
+
+      const publicKey = {
+        challenge: randomBytes(32),
+        rp: {
+          name: '社内アプリケーション・ポータル',
+          id: rpId
+        },
+        user: {
+          id: userIdBytes,
+          name: techNo + '@' + deviceType,
+          displayName: '技術者 ' + techNo + ' (' + deviceType + ')'
+        },
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },   // ES256
+          { type: 'public-key', alg: -257 }  // RS256
+        ],
+        authenticatorSelection: {
+          residentKey: 'preferred',
+          userVerification: 'required'
+        },
+        timeout: 60000,
+        attestation: 'none'
+      };
+
+      const credential = await navigator.credentials.create({ publicKey: publicKey });
+      if (!credential || !credential.rawId) {
+        throw new Error('パスキー登録が完了しませんでした。');
+      }
+      const credIdB64Url = base64UrlEncodeBytes(credential.rawId);
+      saveCredentialId(techNo, deviceType, credIdB64Url);
+      return credIdB64Url;
+    }
+
+    async function authenticatePasskey(techNo, deviceType) {
+      if
