@@ -549,19 +549,10 @@
         }
       });
 
-      if (lastTech && /^\d{4}$/.test(lastTech) && getSavedCredentialId(lastTech, deviceType)) {
+     if (lastTech && /^\d{4}$/.test(lastTech) && getSavedCredentialId(lastTech, deviceType)) {
         setStatus('登録済み端末を検出しました。生体認証を実行中...', '');
         btnAuth.click();
       }
-    })();
-      techNoInput.addEventListener('change', () => {
-        const v = String(techNoInput.value || '').trim();
-        if (/^\d{4}$/.test(v)) {
-          try {
-            localStorage.setItem('last_tech_no_' + deviceType, v);
-          } catch (e) {}
-        }
-      });
     })();
   </script>
 </body>
