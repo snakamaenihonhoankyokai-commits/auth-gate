@@ -324,6 +324,48 @@
       window.location.href = targetUrl;
     }
 
+    function verifyTechNoOnSheet(techNo, deviceType) {
+      return new Promise((resolve, reject) => {
+        const cbName = '__gateCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('許可番号リストの照合がタイムアウトしました。'));
+        }, 10000);
+
+        function cleanup() {
+          clearTimeout(timer);
+          try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+          if (scriptEl && scriptEl.parentNode) {
+            scriptEl.parentNode.removeChild(scriptEl);
+          }
+        }
+
+        window[cbName] = function (data) {
+          cleanup();
+          if (!data || !data.allowed) {
+            reject(new Error((data && data.message) || '許可されていない技術者番号です。'));
+            return;
+          }
+          resolve(data);
+        };
+
+        const sep = PORTAL_EXEC_URL.indexOf('?') === -1 ? '?' : '&';
+        const src = PORTAL_EXEC_URL + sep +
+          'action=checkGate' +
+          '&techNo=' + encodeURIComponent(techNo) +
+          '&deviceType=' + encodeURIComponent(deviceType) +
+          '&callback=' + encodeURIComponent(cbName);
+
+        const scriptEl = document.createElement('script');
+        scriptEl.src = src;
+        scriptEl.onerror = function () {
+          cleanup();
+          reject(new Error('許可番号リストの照合通信に失敗しました。'));
+        };
+        document.body.appendChild(scriptEl);
+      });
+    }
+
     btnRegister.addEventListener('click', async () => {
       const techNo = validateTechNo();
       if (!techNo) return;
@@ -332,6 +374,9 @@
       btnRegister.disabled = true;
       btnAuth.disabled = true;
       try {
+        setStatus('許可番号一覧を照合中...', '');
+        await verifyTechNoOnSheet(techNo, deviceType);
+
         setStatus('パスキーの新規登録を実行中...', '');
         await registerPasskey(techNo, deviceType);
         await redirectToPortal(techNo, deviceType);
@@ -340,6 +385,28 @@
       } finally {
         btnRegister.disabled = false;
         btnAuth.disabled = false;
+      }
+    });
+
+    btnAuth.addEventListener('click', async () => {
+      const techNo = validateTechNo();
+      if (!techNo) return;
+
+      const deviceType = detectDeviceType();
+      btnAuth.disabled = true;
+      btnRegister.disabled = true;
+      try {
+        setStatus('許可番号一覧を照合中...', '');
+        await verifyTechNoOnSheet(techNo, deviceType);
+
+        setStatus('生体認証を実行中...', '');
+        await authenticatePasskey(techNo, deviceType);
+        await redirectToPortal(techNo, deviceType);
+      } catch (err) {
+        setStatus('認証エラー: ' + (err && err.message ? err.message : String(err)), 'error');
+      } finally {
+        btnAuth.disabled = false;
+        btnRegister.disabled = false;
       }
     });
 
