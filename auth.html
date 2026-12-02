@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>生体認証ゲート - 社内ポータル</title>
   <style>
-    * {
+* {
       box-sizing: border-box;
     }
     body {
@@ -130,6 +130,16 @@
       <input id="techNo" type="text" inputmode="numeric" maxlength="4" placeholder="例: 1234" autocomplete="username" />
     </div>
 
+    <div id="regEmailBox" class="field" style="display: none;">
+      <label for="regEmail">ワンタイムパスワード送信先メールアドレス</label>
+      <input id="regEmail" type="email" placeholder="例: name@example.com" autocomplete="email" />
+    </div>
+
+    <div id="otpBox" class="field" style="display: none;">
+      <label for="otpCode">初回登録ワンタイムパスワード（メール送信・6桁）</label>
+      <input id="otpCode" type="text" inputmode="numeric" maxlength="6" placeholder="6桁の数字を入力" autocomplete="one-time-code" />
+    </div>
+
     <div class="btn-group">
       <button id="btnAuth" class="btn-primary" type="button">生体認証でポータルへ進む</button>
       <button id="btnRegister" class="btn-secondary" type="button">この端末のパスキーを新規登録する</button>
@@ -145,7 +155,12 @@
     const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12時間有効
 
     const techNoInput = document.getElementById('techNo');
+    const regEmailBoxEl = document.getElementById('regEmailBox');
+    const regEmailInput = document.getElementById('regEmail');
+    const otpBoxEl = document.getElementById('otpBox');
+    const otpCodeInput = document.getElementById('otpCode');
     const btnAuth = document.getElementById('btnAuth');
+    let otpSentForCurrentSession = false;
     const btnRegister = document.getElementById('btnRegister');
     const statusEl = document.getElementById('status');
     const deviceInfoEl = document.getElementById('deviceInfo');
@@ -366,6 +381,71 @@
       });
     }
 
+    function isValidEmailAddress(email) {
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+    }
+
+    function callGateJsonp(paramsObj, timeoutErrorMsg, networkErrorMsg) {
+      return new Promise((resolve, reject) => {
+        const cbName = '__gateCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error(timeoutErrorMsg || '通信がタイムアウトしました。'));
+        }, 10000);
+
+        function cleanup() {
+          clearTimeout(timer);
+          try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+          if (scriptEl && scriptEl.parentNode) {
+            scriptEl.parentNode.removeChild(scriptEl);
+          }
+        }
+
+        window[cbName] = function (data) {
+          cleanup();
+          resolve(data || {});
+        };
+
+        const queryParts = Object.keys(paramsObj).map((k) => {
+          return encodeURIComponent(k) + '=' + encodeURIComponent(paramsObj[k]);
+        });
+        queryParts.push('callback=' + encodeURIComponent(cbName));
+
+        const sep = PORTAL_EXEC_URL.indexOf('?') === -1 ? '?' : '&';
+        const scriptEl = document.createElement('script');
+        scriptEl.src = PORTAL_EXEC_URL + sep + queryParts.join('&');
+        scriptEl.onerror = function () {
+          cleanup();
+          reject(new Error(networkErrorMsg || '通信に失敗しました。'));
+        };
+        document.body.appendChild(scriptEl);
+      });
+    }
+
+    async function sendRegisterOtp(techNo, deviceType, email) {
+      const data = await callGateJsonp(
+        { action: 'sendRegisterOtp', techNo: techNo, deviceType: deviceType, email: email },
+        'ワンタイムパスワード送信がタイムアウトしました。',
+        'ワンタイムパスワード送信通信に失敗しました。'
+      );
+      if (!data.sent) {
+        throw new Error(data.message || 'ワンタイムパスワードを送信できませんでした。');
+      }
+      return data;
+    }
+
+    async function verifyRegisterOtp(techNo, deviceType, otp, email) {
+      const data = await callGateJsonp(
+        { action: 'verifyRegisterOtp', techNo: techNo, deviceType: deviceType, otp: otp, email: email },
+        'ワンタイムパスワード検証がタイムアウトしました。',
+        'ワンタイムパスワード検証通信に失敗しました。'
+      );
+      if (!data.verified) {
+        throw new Error(data.message || 'ワンタイムパスワードの検証に失敗しました。');
+      }
+      return data;
+    }
+
     btnRegister.addEventListener('click', async () => {
       const techNo = validateTechNo();
       if (!techNo) return;
@@ -377,8 +457,47 @@
         setStatus('許可番号一覧を照合中...', '');
         await verifyTechNoOnSheet(techNo, deviceType, 'register');
 
+        if (!otpSentForCurrentSession) {
+          regEmailBoxEl.style.display = 'block';
+          const emailVal = String(regEmailInput.value || '').trim();
+          if (!emailVal) {
+            regEmailInput.focus();
+            setStatus('ワンタイムパスワードを送るメールアドレスを入力し、もう一度ボタンを押してください。', '');
+            return;
+          }
+          if (!isValidEmailAddress(emailVal)) {
+            regEmailInput.focus();
+            throw new Error('正しいメールアドレス形式で入力してください。');
+          }
+
+          setStatus('ワンタイムパスワードをメール送信中...', '');
+          const sendRes = await sendRegisterOtp(techNo, deviceType, emailVal);
+          otpBoxEl.style.display = 'block';
+          otpSentForCurrentSession = true;
+          btnRegister.textContent = 'OTPを入力してパスキー登録を完了する';
+          otpCodeInput.focus();
+          setStatus(sendRes.message, 'ok');
+          return;
+        }
+
+        const emailVal = String(regEmailInput.value || '').trim();
+        const otpVal = String(otpCodeInput.value || '').trim();
+        if (!/^\d{6}$/.test(otpVal)) {
+          otpCodeInput.focus();
+          throw new Error('6桁のワンタイムパスワードを入力してください。');
+        }
+
+        setStatus('ワンタイムパスワードを確認中...', '');
+        await verifyRegisterOtp(techNo, deviceType, otpVal, emailVal);
+
         setStatus('パスキーの新規登録を実行中...', '');
         await registerPasskey(techNo, deviceType);
+        otpSentForCurrentSession = false;
+        regEmailInput.value = '';
+        otpCodeInput.value = '';
+        regEmailBoxEl.style.display = 'none';
+        otpBoxEl.style.display = 'none';
+        btnRegister.textContent = 'この端末のパスキーを新規登録する';
         await redirectToPortal(techNo, deviceType);
       } catch (err) {
         setStatus('登録エラー: ' + (err && err.message ? err.message : String(err)), 'error');
