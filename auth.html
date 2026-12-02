@@ -319,12 +319,11 @@
       const targetUrl = PORTAL_EXEC_URL + sep +
         'auth_token=' + encodeURIComponent(token) +
         '&device=' + encodeURIComponent(deviceType);
-
       setStatus('認証成功。社内ポータルへ移動しています...', 'ok');
       window.location.href = targetUrl;
     }
 
-    function verifyTechNoOnSheet(techNo, deviceType) {
+    function verifyTechNoOnSheet(techNo, deviceType, mode) {
       return new Promise((resolve, reject) => {
         const cbName = '__gateCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
         const timer = setTimeout(() => {
@@ -354,6 +353,7 @@
           'action=checkGate' +
           '&techNo=' + encodeURIComponent(techNo) +
           '&deviceType=' + encodeURIComponent(deviceType) +
+          '&mode=' + encodeURIComponent(mode || 'auth') +
           '&callback=' + encodeURIComponent(cbName);
 
         const scriptEl = document.createElement('script');
@@ -375,7 +375,7 @@
       btnAuth.disabled = true;
       try {
         setStatus('許可番号一覧を照合中...', '');
-        await verifyTechNoOnSheet(techNo, deviceType);
+        await verifyTechNoOnSheet(techNo, deviceType, 'register');
 
         setStatus('パスキーの新規登録を実行中...', '');
         await registerPasskey(techNo, deviceType);
@@ -397,27 +397,8 @@
       btnRegister.disabled = true;
       try {
         setStatus('許可番号一覧を照合中...', '');
-        await verifyTechNoOnSheet(techNo, deviceType);
+        await verifyTechNoOnSheet(techNo, deviceType, 'auth');
 
-        setStatus('生体認証を実行中...', '');
-        await authenticatePasskey(techNo, deviceType);
-        await redirectToPortal(techNo, deviceType);
-      } catch (err) {
-        setStatus('認証エラー: ' + (err && err.message ? err.message : String(err)), 'error');
-      } finally {
-        btnAuth.disabled = false;
-        btnRegister.disabled = false;
-      }
-    });
-
-    btnAuth.addEventListener('click', async () => {
-      const techNo = validateTechNo();
-      if (!techNo) return;
-
-      const deviceType = detectDeviceType();
-      btnAuth.disabled = true;
-      btnRegister.disabled = true;
-      try {
         setStatus('生体認証を実行中...', '');
         await authenticatePasskey(techNo, deviceType);
         await redirectToPortal(techNo, deviceType);
